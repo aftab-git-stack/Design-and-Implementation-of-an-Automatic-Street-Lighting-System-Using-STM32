@@ -198,6 +198,272 @@ GND  -----| GND           |
 
 ---
 
+```c
+
+#include "main.h"
+#include <stdio.h>
+#include <string.h>
+
+/* Peripheral Handles */
+ADC_HandleTypeDef hadc;
+UART_HandleTypeDef huart2;
+
+/* Threshold Values */
+#define DARK_THRESHOLD    2800
+#define BRIGHT_THRESHOLD  2200
+
+/* Streetlight State */
+uint8_t streetlightState = 0;
+
+/* Function Declarations */
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_ADC_Init(void);
+static void MX_USART2_UART_Init(void);
+
+void PrintLightStatus(uint32_t adcValue);
+
+int main(void)
+{
+    HAL_Init();
+
+    SystemClock_Config();
+
+    MX_GPIO_Init();
+    MX_ADC_Init();
+    MX_USART2_UART_Init();
+
+    /* Calibrate ADC */
+    if (HAL_ADCEx_Calibration_Start(&hadc, ADC_SINGLE_ENDED) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    while (1)
+    {
+        uint32_t adcValue = 0;
+
+        /* Start ADC Conversion */
+        HAL_ADC_Start(&hadc);
+
+        /* Wait for Conversion */
+        if (HAL_ADC_PollForConversion(&hadc, HAL_MAX_DELAY) == HAL_OK)
+        {
+            adcValue = HAL_ADC_GetValue(&hadc);
+        }
+
+        /* Stop ADC */
+        HAL_ADC_Stop(&hadc);
+
+        /* Hysteresis Logic */
+        if (adcValue >= DARK_THRESHOLD)
+        {
+            streetlightState = 1;
+        }
+        else if (adcValue <= BRIGHT_THRESHOLD)
+        {
+            streetlightState = 0;
+        }
+
+        /* Control Streetlight LED */
+        if (streetlightState == 1)
+        {
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_SET);
+        }
+        else
+        {
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+        }
+
+        /* Display ADC and Lighting Status */
+        PrintLightStatus(adcValue);
+
+        /* Wait for 1 Second */
+        HAL_Delay(1000);
+    }
+}
+
+/* Display Light Status through UART */
+void PrintLightStatus(uint32_t adcValue)
+{
+    char message[150];
+
+    uint32_t darkness = (adcValue * 100U) / 4095U;
+
+    snprintf(message, sizeof(message),
+             "ADC Value: %lu\r\n"
+             "Darkness: %lu%%\r\n"
+             "Streetlight: %s\r\n"
+             "----------------------\r\n",
+
+             (unsigned long)adcValue,
+             (unsigned long)darkness,
+             streetlightState ? "ON" : "OFF");
+
+    HAL_UART_Transmit(&huart2,
+                      (uint8_t *)message,
+                      strlen(message),
+                      HAL_MAX_DELAY);
+}
+
+/* System Clock Configuration */
+void SystemClock_Config(void)
+{
+    RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+    RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+    RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
+
+    /* Configure HSI Clock */
+    RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+    RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+    RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+    RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
+
+    if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    /* Configure System Clock */
+    RCC_ClkInitStruct.ClockType =
+        RCC_CLOCKTYPE_HCLK |
+        RCC_CLOCKTYPE_SYSCLK |
+        RCC_CLOCKTYPE_PCLK1;
+
+    RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+    RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+    RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+
+    if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    /* Configure ADC Clock Source */
+    PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_ADC;
+    PeriphClkInit.AdcClockSelection = RCC_ADCCLKSOURCE_HSI16;
+
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+
+/* GPIO Configuration */
+static void MX_GPIO_Init(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    /* Enable GPIO Clocks */
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* Initially turn OFF LED */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
+
+    /* PA0: Analog Input */
+    GPIO_InitStruct.Pin = GPIO_PIN_0;
+    GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+    /* PB3: Streetlight LED Output */
+    GPIO_InitStruct.Pin = GPIO_PIN_3;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+}
+
+/* ADC Configuration */
+static void MX_ADC_Init(void)
+{
+    ADC_ChannelConfTypeDef sConfig = {0};
+
+    /* Enable ADC Clock */
+    __HAL_RCC_ADC1_CLK_ENABLE();
+
+    /* ADC Configuration */
+    hadc.Instance = ADC1;
+
+    hadc.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV1;
+    hadc.Init.Resolution = ADC_RESOLUTION_12B;
+    hadc.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    hadc.Init.ScanConvMode = ADC_SCAN_DIRECTION_FORWARD;
+    hadc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    hadc.Init.LowPowerAutoWait = DISABLE;
+    hadc.Init.LowPowerAutoPowerOff = DISABLE;
+    hadc.Init.ContinuousConvMode = DISABLE;
+    hadc.Init.DiscontinuousConvMode = DISABLE;
+    hadc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    hadc.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    hadc.Init.DMAContinuousRequests = DISABLE;
+    hadc.Init.Overrun = ADC_OVR_DATA_PRESERVED;
+
+    if (HAL_ADC_Init(&hadc) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    /* Configure ADC Channel 0 (PA0) */
+    sConfig.Channel = ADC_CHANNEL_0;
+    sConfig.Rank = ADC_RANK_CHANNEL_NUMBER;
+    sConfig.SamplingTime = ADC_SAMPLETIME_160CYCLES_5;
+
+    if (HAL_ADC_ConfigChannel(&hadc, &sConfig) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+
+/* USART2 Configuration */
+static void MX_USART2_UART_Init(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    /* Enable USART2 Clock */
+    __HAL_RCC_USART2_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+
+    /* PA2: TX, PA15: RX */
+    GPIO_InitStruct.Pin = GPIO_PIN_2 | GPIO_PIN_15;
+    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Alternate = GPIO_AF4_USART2;
+
+    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+    /* UART Configuration */
+    huart2.Instance = USART2;
+    huart2.Init.BaudRate = 115200;
+    huart2.Init.WordLength = UART_WORDLENGTH_8B;
+    huart2.Init.StopBits = UART_STOPBITS_1;
+    huart2.Init.Parity = UART_PARITY_NONE;
+    huart2.Init.Mode = UART_MODE_TX_RX;
+    huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+
+    if (HAL_UART_Init(&huart2) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+
+/* Error Handler */
+void Error_Handler(void)
+{
+    __disable_irq();
+
+    while (1)
+    {
+    }
+}
+
+```
+
 ## Expected Output
 
 ### Bright Condition
