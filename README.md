@@ -502,6 +502,10 @@ The ADC value, darkness percentage, and streetlight status are also transmitted 
 
 ---
 
+## Simulated Output
+<img width="1535" height="863" alt="687123628-f230110e-2f4c-4324-8529-c7c3c9f4e86f" src="https://github.com/user-attachments/assets/26f98db0-c377-4852-a26d-f2b1adea9101" />
+
+---
 ## Applications
 
 - Automatic street lighting
